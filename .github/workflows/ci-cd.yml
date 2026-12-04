@@ -1,0 +1,36 @@
+name: CI/CD
+
+# Quand le workflow se déclenche : à l'ouverture ou à la mise à jour d'une PR vers main,
+# et à chaque fusion dans main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Droits minimaux du robot : lire le code, rien de plus.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest        # machine fournie par GitHub
+    steps:
+      - uses: actions/checkout@v5  # récupère le code du dépôt
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm               # réutilise le cache npm pour aller plus vite
+      - run: npm ci                # installe les dépendances exactes
+      - run: npm run lint          # contrôle de style
+      - run: npm test              # tests automatiques
+      - name: Construire le paquet de déploiement
+        run: |
+          npm ci --omit=dev
+          zip -r app.zip src package.json package-lock.json node_modules
+      - name: Publier l'artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: app.zip
+          retention-days: 7
