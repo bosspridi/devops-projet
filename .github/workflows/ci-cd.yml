@@ -23,7 +23,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      - run: npm run test:coverage
       - name: Construire le paquet de déploiement
         if: matrix.node-version == 24     # construit une seule fois
         run: |
