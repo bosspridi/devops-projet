@@ -12,20 +12,25 @@ permissions:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [22, 24]       # le job ci tourne deux fois, une par version
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
       - run: npm run lint
       - run: npm test
       - name: Construire le paquet de déploiement
+        if: matrix.node-version == 24     # construit une seule fois
         run: |
           npm ci --omit=dev
           zip -r app.zip src package.json package-lock.json node_modules
       - name: Publier l'artefact
+        if: matrix.node-version == 24
         uses: actions/upload-artifact@v4
         with:
           name: app
@@ -33,23 +38,23 @@ jobs:
           retention-days: 7
 
   deploy-staging:
-    needs: ci                          # attend que la CI soit verte
-    if: github.event_name == 'push'    # jamais pour une simple PR
-    runs-on: self-hosted               # s'exécute sur VOTRE runner
+    needs: ci
+    if: github.event_name == 'push'
+    runs-on: self-hosted
     environment: staging
     env:
-      APP_DIR: /tmp/devops-projet/staging   # où l'application est installée
-      APP_PORT: 3001                        # port d'écoute
+      APP_DIR: /tmp/devops-projet/staging
+      APP_PORT: 3001
     steps:
       - name: Télécharger l'artefact
         uses: actions/download-artifact@v4
         with:
-          name: app                    # le paquet fabriqué par le job ci
+          name: app
       - name: Déployer la nouvelle version
         run: |
-          pkill -f $APP_DIR/src/server.js || true     # arrête l'ancienne version si elle tourne
-          rm -rf $APP_DIR && mkdir -p $APP_DIR        # repart d'un dossier propre
-          unzip -q app.zip -d $APP_DIR                # installe le paquet
+          pkill -f $APP_DIR/src/server.js || true
+          rm -rf $APP_DIR && mkdir -p $APP_DIR
+          unzip -q app.zip -d $APP_DIR
           RUNNER_TRACKING_ID="" PORT=$APP_PORT APP_VERSION=$GITHUB_SHA nohup node $APP_DIR/src/server.js > $APP_DIR/app.log 2>&1 &
       - name: Test de fumée (santé et version)
         run: |
@@ -69,11 +74,12 @@ jobs:
           echo "POST /tasks a répondu $code"
           [ $code = 201 ] || exit 1
           curl -fsS http://localhost:$APP_PORT/tasks/1 | grep -q 'Test de fumée'
+
   deploy-production:
-    needs: deploy-staging              # seulement si le staging a réussi
+    needs: deploy-staging
     if: github.event_name == 'push'
     runs-on: self-hosted
-    environment: production            # pause : approbation de l'autre membre
+    environment: production
     env:
       APP_DIR: /tmp/devops-projet/production
       APP_PORT: 3002
