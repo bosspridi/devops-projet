@@ -63,7 +63,12 @@ jobs:
           done
           cat $APP_DIR/app.log
           exit 1
-
+      - name: Test de fumée fonctionnel
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:$APP_PORT/tasks -H 'Content-Type: application/json' -d '{"title":"Test de fumée"}')
+          echo "POST /tasks a répondu $code"
+          [ $code = 201 ] || exit 1
+          curl -fsS http://localhost:$APP_PORT/tasks/1 | grep -q 'Test de fumée'
   deploy-production:
     needs: deploy-staging              # seulement si le staging a réussi
     if: github.event_name == 'push'
