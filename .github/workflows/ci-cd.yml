@@ -1,29 +1,26 @@
 name: CI/CD
 
-# Quand le workflow se déclenche : à l'ouverture ou à la mise à jour d'une PR vers main,
-# et à chaque fusion dans main.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
-# Droits minimaux du robot : lire le code, rien de plus.
 permissions:
   contents: read
 
 jobs:
   ci:
-    runs-on: ubuntu-latest        # machine fournie par GitHub
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5  # récupère le code du dépôt
+      - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm               # réutilise le cache npm pour aller plus vite
-      - run: npm ci                # installe les dépendances exactes
-      - run: npm run lint          # contrôle de style
-      - run: npm test              # tests automatiques
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
       - name: Construire le paquet de déploiement
         run: |
           npm ci --omit=dev
@@ -34,3 +31,68 @@ jobs:
           name: app
           path: app.zip
           retention-days: 7
+
+  deploy-staging:
+    needs: ci                          # attend que la CI soit verte
+    if: github.event_name == 'push'    # jamais pour une simple PR
+    runs-on: self-hosted               # s'exécute sur VOTRE runner
+    environment: staging
+    env:
+      APP_DIR: /tmp/devops-projet/staging   # où l'application est installée
+      APP_PORT: 3001                        # port d'écoute
+    steps:
+      - name: Télécharger l'artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: app                    # le paquet fabriqué par le job ci
+      - name: Déployer la nouvelle version
+        run: |
+          pkill -f $APP_DIR/src/server.js || true     # arrête l'ancienne version si elle tourne
+          rm -rf $APP_DIR && mkdir -p $APP_DIR        # repart d'un dossier propre
+          unzip -q app.zip -d $APP_DIR                # installe le paquet
+          RUNNER_TRACKING_ID="" PORT=$APP_PORT APP_VERSION=$GITHUB_SHA nohup node $APP_DIR/src/server.js > $APP_DIR/app.log 2>&1 &
+      - name: Test de fumée (santé et version)
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS http://localhost:$APP_PORT/health && curl -fsS http://localhost:$APP_PORT/ | grep -q $GITHUB_SHA; then
+              echo "Application prête, bonne version"
+              exit 0
+            fi
+            echo "Pas encore prête, nouvel essai dans 3 s ($i/10)"
+            sleep 3
+          done
+          cat $APP_DIR/app.log
+          exit 1
+
+  deploy-production:
+    needs: deploy-staging              # seulement si le staging a réussi
+    if: github.event_name == 'push'
+    runs-on: self-hosted
+    environment: production            # pause : approbation de l'autre membre
+    env:
+      APP_DIR: /tmp/devops-projet/production
+      APP_PORT: 3002
+    steps:
+      - name: Télécharger l'artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: app
+      - name: Déployer la nouvelle version
+        run: |
+          pkill -f $APP_DIR/src/server.js || true
+          rm -rf $APP_DIR && mkdir -p $APP_DIR
+          unzip -q app.zip -d $APP_DIR
+          RUNNER_TRACKING_ID="" PORT=$APP_PORT APP_VERSION=$GITHUB_SHA nohup node $APP_DIR/src/server.js > $APP_DIR/app.log 2>&1 &
+      - name: Test de fumée en lecture seule
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS http://localhost:$APP_PORT/health && curl -fsS http://localhost:$APP_PORT/ | grep -q $GITHUB_SHA; then
+              curl -fsS http://localhost:$APP_PORT/tasks
+              echo "Production prête, bonne version"
+              exit 0
+            fi
+            echo "Pas encore prête, nouvel essai dans 3 s ($i/10)"
+            sleep 3
+          done
+          cat $APP_DIR/app.log
+          exit 1
